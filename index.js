@@ -28,6 +28,33 @@ class AbstractUserPermission {
   }
 }
 
+class UserPermissionMemory extends AbstractUserPermission {
+  async getPermissions(resourceType = null, resourceId = null) {
+    return [...this.storageService.values()]
+      .filter(record => record.userId === this.userId
+        && (resourceType === null || record.resourceType === resourceType)
+        && (resourceId === null || record.resourceId === resourceId))
+      .map(record => ({...record, permissions: [...record.permissions]}));
+  }
+
+  async apply() {
+    while (this.changes.length) {
+      const {changeType, resourceType, resourceId, permissions} = this.changes[0];
+      const key = JSON.stringify([this.userId, resourceType, resourceId]);
+      const current = this.storageService.get(key);
+      if (changeType === 'allow') {
+        this.storageService.set(key, {
+          userId: this.userId, resourceType, resourceId,
+          permissions: [...new Set([...(current?.permissions || []), ...permissions])]
+        });
+      } else if (current) {
+        current.permissions = current.permissions.filter(permission => !permissions.includes(permission));
+      }
+      this.changes.shift();
+    }
+  }
+}
+
 /**
  * Mongoose backed user permission resolver
  */
@@ -100,9 +127,13 @@ class Authorize {
    * @param {Object} svcs - DI container services
    */
   constructor(svcs) {
-    this.config = svcs.config.get('authorize');
+    this.config = svcs.config.get('authorize') || {};
     const storageServiceName = this.config.storageService || 'memory';
     switch (storageServiceName) {
+      case 'memory':
+        this.storageService = new Map();
+        this.UserPermissionClass = UserPermissionMemory;
+        break;
       // mongoose storage
       case 'mongoose':
         this.storageService = svcs.mongoose;

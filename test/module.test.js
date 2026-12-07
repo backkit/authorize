@@ -14,3 +14,16 @@ test('grant and revoke use atomic permission operations', async () => {
   assert.deepEqual(operations[0][1], {$addToSet: {permissions: {$each: ['read']}}});
   assert.deepEqual(operations[1][1], {$pullAll: {permissions: ['read']}});
 });
+
+test('default memory store keeps grants within the application and supports revocation', async () => {
+  const Authorize = require('..');
+  const services = {config: {get: () => undefined}};
+  const first = new Authorize(services);
+  const second = new Authorize(services);
+  const permission = {resourceType: 'document', resourceId: '1', permissions: ['read']};
+  await first.user('u').allow(permission).apply();
+  assert.deepEqual((await first.user('u').getPermissions())[0].permissions, ['read']);
+  assert.deepEqual(await second.user('u').getPermissions(), []);
+  await first.user('u').deny(permission).apply();
+  assert.deepEqual((await first.user('u').getPermissions())[0].permissions, []);
+});
