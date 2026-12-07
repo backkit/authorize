@@ -64,38 +64,27 @@ class UserPermissionMongoose extends AbstractUserPermission {
     if (resourceId)
       selector.resourceId = resourceId;
     
-    try {
-      const perms = await (this.models
-        .UserPermissions
-        .find(selector)
-        .exec());
-      return perms; 
-    } catch (err) {
-      return [];
-    }
+    return this.models.UserPermissions.find(selector).exec();
   }
 
   async apply() {
-    for (const ch of this.changes) {
-      if (ch.changeType === 'allow') {
-        const existing = await this.models.UserPermissions.findOne({
-          userId: this.userId,
-          resourceType: ch.resourceType,
-          resourceId: ch.resourceId
-        }).exec();
-        if (existing && existing.permissions) {
-          const newPermissions = [...new Set([...existing.permissions,...ch.permissions])];
-          existing.permissions = newPermissions;
-          await existing.save();
-        } else {
-          await this.models.UserPermissions.create({
-            userId: this.userId,
-            resourceType: ch.resourceType,
-            resourceId: ch.resourceId,
-            permissions: ch.permissions
-          });
-        }
+    while (this.changes.length) {
+      const change = this.changes[0];
+      const selector = {
+        userId: this.userId,
+        resourceType: change.resourceType,
+        resourceId: change.resourceId
+      };
+      if (change.changeType === 'allow') {
+        await this.models.UserPermissions.updateOne(
+          selector, { $addToSet: { permissions: { $each: change.permissions } } }, { upsert: true }
+        ).exec();
+      } else {
+        await this.models.UserPermissions.updateOne(
+          selector, { $pullAll: { permissions: change.permissions } }
+        ).exec();
       }
+      this.changes.shift();
     }
   }
 }
@@ -121,7 +110,7 @@ class Authorize {
         // TODO: this.GroupPermissionClass = GroupPermissionMongoose;
       break;
       default:
-        throw new Error(`authorize requires a supported storage service, ${storageService} is not supported`);
+        throw new Error(`authorize requires a supported storage service, ${storageServiceName} is not supported`);
       break;
     }
   }
